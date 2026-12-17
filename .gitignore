@@ -1,0 +1,26 @@
+.gradle/
+build/
+**/build/
+.kotlin/
+.idea/
+*.iml
+.DS_Store
+
+# Machine-local SDK path and server settings
+local.properties
+server/local.properties
+.env
+.env.*
+*.env
+
+# Local H2 databases
+server/data/
+data/
+*.mv.db
+*.trace.db
+
+# CocoaPods checkouts
+Pods/
+iosApp/Pods/
+*.xcuserstate
+xcuserdata/
