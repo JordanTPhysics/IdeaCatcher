@@ -189,7 +189,9 @@ port=$(read_env PORT)
 
 echo "==> Preparing PostgreSQL"
 systemctl enable --now postgresql
-runuser -u postgres -- psql -v ON_ERROR_STOP=1 <<SQL
+role_sql=$(mktemp)
+chmod 600 "$role_sql"
+cat > "$role_sql" <<SQL
 DO \$\$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ideacatcher') THEN
@@ -200,8 +202,33 @@ BEGIN
 END
 \$\$;
 SQL
-if ! runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'ideacatcher'" | grep -qx 1; then
+runuser -u postgres -- psql -v ON_ERROR_STOP=1 -d postgres -f "$role_sql"
+rm -f "$role_sql"
+if ! runuser -u postgres -- psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'ideacatcher'" | grep -qx 1; then
     runuser -u postgres -- createdb --owner=ideacatcher ideacatcher
+fi
+runuser -u postgres -- psql -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE ideacatcher OWNER TO ideacatcher;"
+runuser -u postgres -- psql -d ideacatcher -v ON_ERROR_STOP=1 -c "GRANT ALL ON SCHEMA public TO ideacatcher;"
+
+# pg_isready never logs in. The first matching rule wins, so password login
+# for this app has to come before a catch-all ident, peer, or reject rule.
+hba_file=$(runuser -u postgres -- psql -d postgres -tAc "SHOW hba_file" | tr -d '[:space:]')
+hba_rule="host ideacatcher ideacatcher 127.0.0.1/32 md5"
+if [[ -z "$hba_file" || ! -f "$hba_file" ]]; then
+    echo "Could not find pg_hba.conf." >&2
+    exit 1
+fi
+if ! grep -qxF "$hba_rule" "$hba_file"; then
+    hba_tmp=$(mktemp)
+    { printf '%s\n' "$hba_rule"; cat "$hba_file"; } > "$hba_tmp"
+    cat "$hba_tmp" > "$hba_file"
+    rm -f "$hba_tmp"
+    systemctl reload postgresql
+fi
+echo "==> Checking the database login"
+if ! PGPASSWORD="$db_password" PGSSLMODE=disable timeout 15 psql -h 127.0.0.1 -U ideacatcher -d ideacatcher -v ON_ERROR_STOP=1 -c "SELECT 1" >/dev/null; then
+    echo "PostgreSQL rejected the ideacatcher login on 127.0.0.1. The API will not open port ${port} until this works." >&2
+    exit 1
 fi
 
 echo "==> Building the server"
@@ -271,8 +298,8 @@ systemctl restart ideacatcher
 
 echo "==> Waiting for the API"
 ready=0
-for _ in $(seq 1 30); do
-    if curl -fsS "http://127.0.0.1:${port}/api/health" >/dev/null; then
+for _ in $(seq 1 45); do
+    if curl -fsS --connect-timeout 2 --max-time 5 "http://127.0.0.1:${port}/api/health" >/dev/null; then
         ready=1
         break
     fi
@@ -281,7 +308,8 @@ done
 
 if [[ "$ready" -ne 1 ]]; then
     echo "The service did not answer on port ${port}." >&2
-    journalctl -u ideacatcher -n 60 --no-pager || true
+    systemctl status ideacatcher --no-pager || true
+    journalctl -u ideacatcher -n 80 --no-pager || true
     exit 1
 fi
 

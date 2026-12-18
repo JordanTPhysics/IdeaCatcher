@@ -12,6 +12,7 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import java.io.File
+import java.sql.DriverManager
 import java.util.UUID
 
 object Users : Table("users") {
@@ -159,16 +160,30 @@ object Messages : Table("messages") {
     override val primaryKey = PrimaryKey(id)
 }
 
+private fun postgresUrl(url: String): String {
+    if (!url.startsWith("jdbc:postgresql:")) return url
+    val local = url.contains("127.0.0.1") || url.contains("localhost")
+    val extra = buildList {
+        if (!url.contains("connectTimeout=")) add("connectTimeout=5")
+        if (local && !url.contains("sslmode=")) add("sslmode=disable")
+    }
+    if (extra.isEmpty()) return url
+    val separator = if (url.contains("?")) "&" else "?"
+    return url + separator + extra.joinToString("&")
+}
+
 private data class Link(val saved: Boolean, val status: String?)
 
 object Repo {
     fun init(config: AppConfig) {
-        if (config.dbUrl.startsWith("jdbc:h2:file:")) {
-            val filePart = config.dbUrl.removePrefix("jdbc:h2:file:").substringBefore(";")
+        val dbUrl = postgresUrl(config.dbUrl)
+        if (dbUrl.startsWith("jdbc:h2:file:")) {
+            val filePart = dbUrl.removePrefix("jdbc:h2:file:").substringBefore(";")
             File(filePart).parentFile?.mkdirs()
         }
+        DriverManager.setLoginTimeout(10)
         Database.connect(
-            url = config.dbUrl,
+            url = dbUrl,
             driver = config.jdbcDriver,
             user = config.dbUser,
             password = config.dbPassword,

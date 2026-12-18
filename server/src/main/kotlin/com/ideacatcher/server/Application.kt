@@ -35,20 +35,26 @@ import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Date
+import kotlin.system.exitProcess
 
 fun main() {
     val config = AppConfig.load()
     println("Idea Catcher server")
-    println("  http://localhost:${config.port}")
+    println("  http://0.0.0.0:${config.port}")
     println("  database ${config.dbUrl}")
-    println("  sample seeker lorna@ideacatcher.app / password")
+    try {
+        Repo.init(config)
+    } catch (error: Exception) {
+        System.err.println("Database setup failed: ${error.message}")
+        error.printStackTrace()
+        exitProcess(1)
+    }
     embeddedServer(Netty, port = config.port, host = "0.0.0.0") {
         module(config)
     }.start(wait = true)
 }
 
 fun Application.module(config: AppConfig) {
-    Repo.init(config)
     val tokens = TokenService(config)
     install(ContentNegotiation) {
         json(Json { ignoreUnknownKeys = true })
