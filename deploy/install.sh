@@ -59,7 +59,12 @@ read_env() {
         echo "Missing ${key} in ${ENV_FILE}" >&2
         exit 1
     fi
-    printf '%s' "${line#*=}"
+    local value="${line#*=}"
+    # systemd strips one pair of surrounding quotes before the service sees the value.
+    if [[ "$value" == \"*\" || "$value" == \'*\' ]]; then
+        value="${value:1:${#value}-2}"
+    fi
+    printf '%s' "$value"
 }
 
 if [[ -z "$REPO_URL" && -f "$SOURCE_FILE" ]]; then
